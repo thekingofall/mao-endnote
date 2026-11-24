@@ -1,0 +1,25 @@
+{
+  "name": "mao-endnote",
+  "version": "1.1.0",
+  "owner": "Codex workspace user",
+  "updated_at": "2026-08-26",
+  "review_due": "2027-02-26",
+  "status": "active",
+  "maturity_tier": "production",
+  "lifecycle_stage": "production",
+  "context_budget_tier": "production",
+  "review_cadence": "semiannual",
+  "skill_archetype": "document-generation-and-verification",
+  "target_platforms": [
+    "openai",
+    "agent-skills-compatible"
+  ],
+  "factory_components": [
+    "agents",
+    "assets",
+    "references",
+    "scripts",
+    "evals",
+    "reports"
+  ]
+}

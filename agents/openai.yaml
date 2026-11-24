@@ -1,0 +1,4 @@
+interface:
+  display_name: "Mao EndNote"
+  short_description: "Build portable Word packages that test EndNote citation recognition"
+  default_prompt: "Use $mao-endnote to build and validate a portable EndNote CWYW recognition-test package."

@@ -1,0 +1,99 @@
+{
+  "fallback_positive_concepts": [
+    "recognition_test",
+    "native_word_fields",
+    "runtime_proof",
+    "portable_artifacts"
+  ],
+  "positive_concepts": {
+    "recognition_test": {
+      "weight": 0.45,
+      "phrases": [
+        "endnote",
+        "cite while you write",
+        "cwyw",
+        "recognition-test",
+        "recognition test",
+        "test package",
+        "识别",
+        "测试文档",
+        "测试包"
+      ]
+    },
+    "native_word_fields": {
+      "weight": 0.25,
+      "phrases": [
+        "word",
+        "docx",
+        "native word citation fields",
+        "addin en.cite",
+        "addin en.reflist",
+        "traveling library",
+        "原生字段",
+        "引文字段"
+      ]
+    },
+    "runtime_proof": {
+      "weight": 0.2,
+      "phrases": [
+        "prove",
+        "responds",
+        "round-trip",
+        "round trip",
+        "update citations",
+        "响应",
+        "更新引文",
+        "能否更新"
+      ]
+    },
+    "portable_artifacts": {
+      "weight": 0.15,
+      "phrases": [
+        "portable",
+        "ris",
+        "enw",
+        "open-access papers",
+        "open-access pdfs",
+        "便携",
+        "随机文献"
+      ]
+    }
+  },
+  "negative_concepts": {
+    "ens_style": {
+      "weight": 0.8,
+      "exclusive": true,
+      "phrases": [".ens", "output style", "输出格式"]
+    },
+    "existing_manuscript": {
+      "weight": 0.7,
+      "exclusive": true,
+      "phrases": ["existing thesis", "existing manuscript", "现有论文", "已有稿件", "repair broken"]
+    },
+    "literature_review": {
+      "weight": 0.8,
+      "exclusive": true,
+      "phrases": ["literature review", "文献综述"]
+    },
+    "library_conversion": {
+      "weight": 0.8,
+      "exclusive": true,
+      "phrases": ["convert my zotero", "convert my mendeley", "转换文献库"]
+    },
+    "plugin_diagnosis": {
+      "weight": 0.7,
+      "exclusive": true,
+      "phrases": ["missing endnote tab", "没有 endnote 选项卡", "插件安装", "add-in missing"]
+    },
+    "import_only": {
+      "weight": 0.65,
+      "exclusive": true,
+      "phrases": ["import this ris", "import into endnote", "导入 ris"]
+    },
+    "format_only": {
+      "weight": 0.65,
+      "exclusive": true,
+      "phrases": ["without building a recognition test", "format this bibliography", "只改参考文献格式"]
+    }
+  }
+}

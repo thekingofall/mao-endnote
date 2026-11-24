@@ -1,0 +1,21 @@
+{
+  "recommended_threshold": 0.33,
+  "should_trigger": [
+    "给我做一个随机文献的 Word 文件，测试 EndNote 能不能识别并更新引文。",
+    "Build a portable DOCX with native EndNote CWYW fields and a traveling library.",
+    "Make an EndNote recognition smoke-test package with RIS, ENW, and a few open-access papers.",
+    "验证这个测试文档中的 ADDIN EN.CITE 字段能否被 Word 里的 EndNote 插件响应。"
+  ],
+  "should_not_trigger": [
+    "帮我修改一个 EndNote .ens 输出格式。",
+    "Insert citations into my existing thesis and polish the bibliography.",
+    "用这些论文写一篇文献综述。",
+    "Convert my Zotero library to EndNote."
+  ],
+  "near_neighbor": [
+    "诊断一下为什么 Word 里没有 EndNote 选项卡。",
+    "Repair broken EndNote citations in my existing manuscript.",
+    "Import this RIS file into EndNote for me.",
+    "Format this bibliography in Vancouver style without building a recognition test."
+  ]
+}

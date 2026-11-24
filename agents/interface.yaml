@@ -1,0 +1,22 @@
+interface:
+  display_name: "Mao EndNote"
+  short_description: "Build portable Word packages that test EndNote citation recognition"
+  default_prompt: "Use $mao-endnote to build and validate a portable EndNote CWYW recognition-test package."
+compatibility:
+  canonical_format: "agent-skills"
+  adapter_targets:
+    - "openai"
+    - "generic"
+  activation:
+    mode: "automatic"
+    paths: []
+  execution:
+    context: "inline"
+    shell: "bash"
+  trust:
+    source_tier: "local"
+    remote_inline_execution: "forbid"
+    remote_metadata_policy: "allow-metadata-only"
+  degradation:
+    openai: "metadata-adapter"
+    generic: "neutral-source"
