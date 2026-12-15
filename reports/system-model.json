@@ -1,13 +1,13 @@
 {
   "skill_name": "mao-endnote",
-  "description": "Build and validate portable EndNote Cite While You Write recognition-test packages containing native Word citation fields, Traveling Library metadata, ENW/RIS records, optional open-access PDFs, and optional Windows round-trip proof. Use when a user asks for a DOCX or test package that EndNote should recognize, or asks to prove that CWYW responds. Out of scope: editing ENS styles, repairing an existing manuscript, literature reviews, and library import alone.",
+  "description": "Work with editable EndNote Cite While You Write (CWYW) fields in Word DOCX manuscripts. Use for inserting verified PMID citations, checking Traveling Library records, diagnosing INVALID CITATION after deletion or refresh, repairing paired EN.CITE.DATA fields, or building and testing portable EndNote recognition packages. 用于 EndNote 插入文献、修复引文域、删除后引用失效和识别测试。Exclude ENS editing, plugin installation, generic formatting, literature reviews and library import alone.",
   "systems_doctrine": "Structure drives behavior: improve the boundary, feedback loops, drift watch, and leverage points before adding weight.",
   "stability": {
     "score": 72,
     "band": "needs-boundary-tuning"
   },
   "boundary_map": {
-    "owned_job": "Build and validate portable EndNote Cite While You Write recognition-test packages containing native Word citation fields, Traveling Library metadata, ENW/RIS records, optional open-access PDFs, and optional Windows round-trip proof. Use when a user asks for a DOCX or test package that EndNote should recognize, or asks to prove that CWYW responds. Out of scope: editing ENS styles, repairing an existing manuscript, literature reviews, and library import alone.",
+    "owned_job": "Work with editable EndNote Cite While You Write (CWYW) fields in Word DOCX manuscripts. Use for inserting verified PMID citations, checking Traveling Library records, diagnosing INVALID CITATION after deletion or refresh, repairing paired EN.CITE.DATA fields, or building and testing portable EndNote recognition packages. 用于 EndNote 插入文献、修复引文域、删除后引用失效和识别测试。Exclude ENS editing, plugin installation, generic formatting, literature reviews and library import alone.",
     "input_boundary": [
       "user-provided workflow notes, prompts, docs, or examples"
     ],

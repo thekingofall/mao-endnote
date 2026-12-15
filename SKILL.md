@@ -1,13 +1,27 @@
 ---
 name: mao-endnote
-description: "Build and validate portable EndNote Cite While You Write recognition-test packages containing native Word citation fields, Traveling Library metadata, ENW/RIS records, optional open-access PDFs, and optional Windows round-trip proof. Use when a user asks for a DOCX or test package that EndNote should recognize, or asks to prove that CWYW responds. Out of scope: editing ENS styles, repairing an existing manuscript, literature reviews, and library import alone."
+description: "Work with editable EndNote Cite While You Write (CWYW) fields in Word DOCX manuscripts. Use for inserting verified PMID citations, checking Traveling Library records, diagnosing INVALID CITATION after deletion or refresh, repairing paired EN.CITE.DATA fields, or building and testing portable EndNote recognition packages. 用于 EndNote 插入文献、修复引文域、删除后引用失效和识别测试。Exclude ENS editing, plugin installation, generic formatting, literature reviews and library import alone."
 ---
 
-# EndNote CWYW Test
+# EndNote CWYW manuscripts and recognition tests
 
-Create a self-contained recognition package with the bundled standard-library Python script. Generation needs Python 3.8+; Word, EndNote, `python-docx`, and a pre-existing EndNote library are optional runtime-test dependencies.
+For a manuscript, start with the latest edited DOCX, not a regenerated test package. Use Python 3.8+ (standard library) from this skill directory. Only a native runtime test requires Word and EndNote.
 
-## Build
+## Existing manuscript
+
+Read [manuscript-repair.md](references/manuscript-repair.md) before inserting, changing or recovering citations. Preserve the original. Audit before editing and again after saving:
+
+```bash
+python scripts/endnote_portable.py verify latest.docx --manuscript
+python scripts/endnote_portable.py normalize latest.docx --output corrected.docx
+```
+
+- For inspection only, run just `verify`. If an edit is requested, run `normalize` **only** for `can_normalize: true`. It fixes line wrapping and byte padding, not lost metadata. A clean input produces no output.
+- If `invalid_citation_fields` or `visible_invalid_citations` is nonzero, stop before refreshing. Recover missing records from an intact earlier copy or verified library. Do not guess by citation number, replace the latest manuscript wholesale, or flatten fields.
+- For PMID insertion, verify bibliographic identities, preserve unaffected fields and format new citations like adjacent ones. Use the reference workflow, not `build` or `normalize`, for insertion.
+- Deliver a separate editable DOCX, list unresolved locations and report field, record and bibliography counts before/after plus the actual validation performed. Never share manuscripts, bibliographic inventories or local paths as skill examples.
+
+## Build a recognition test
 
 From this skill directory, run:
 
@@ -49,7 +63,7 @@ When a manuscript correction is authorized, move the complete citation field bef
 
 ## Deliver
 
-Provide the DOCX and sibling ZIP. State selected papers, PDF status, `offline_structure_pass`, and `native_update_pass` or `runtime_not_tested`. Ask the recipient to click a citation in Word, open EndNote **Edit & Manage Citation(s)**, switch style, and run **Update Citations and Bibliography**.
+For test packages, provide the DOCX and sibling ZIP. State selected papers, PDF status, `offline_structure_pass`, and `native_update_pass` or `runtime_not_tested`. Ask the recipient to click a citation in Word, open EndNote **Edit & Manage Citation(s)**, switch style, and run **Update Citations and Bibliography**.
 
 Before delivery, preserve the formatted fields, confirm the ZIP opens, and ensure every claimed evidence state appears in command output or `manifest.json`.
 

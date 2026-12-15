@@ -3,7 +3,10 @@
 
 from __future__ import annotations
 
+import base64
+import html
 import json
+import re
 import subprocess
 import sys
 import tempfile
@@ -28,6 +31,89 @@ def require(condition: bool, message: str) -> None:
         raise AssertionError(message)
 
 
+def check_routes(root: Path) -> None:
+    cases = json.loads((root / "evals/trigger_cases.json").read_text(encoding="utf-8"))
+    config = json.loads((root / "evals/semantic_config.json").read_text(encoding="utf-8"))
+    for group in ("should_trigger", "should_not_trigger", "near_neighbor"):
+        for request in cases[group]:
+            def matches(rule: Dict[str, Any]) -> bool:
+                return any(phrase.casefold() in request.casefold() for phrase in rule["phrases"])
+
+            veto = any(rule.get("exclusive") and matches(rule) for rule in config["negative_concepts"].values())
+            score = sum(rule["weight"] for rule in config["positive_concepts"].values() if matches(rule))
+            require((not veto and score >= cases["recommended_threshold"]) == (group == "should_trigger"),
+                    f"phrase routing mismatch: {request}")
+
+
+def check_manuscript(builder: Path, original: Path, temp: Path) -> None:
+    cli = [sys.executable, "-I", "-S", "-B", str(builder)]
+    with zipfile.ZipFile(original) as archive:
+        parts = {name: archive.read(name) for name in archive.namelist()}
+    document = parts["word/document.xml"].decode("utf-8")
+    first = re.search(r'<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText[^>]*>'
+                      r' ADDIN EN.CITE (.*?)</w:instrText></w:r>', document)
+    require(first is not None, "missing fixture field")
+    payload = html.unescape(first.group(1)).encode("utf-8")
+    payload += b" " * ((1 - len(payload)) % 6)
+    encoded = base64.b64encode(payload + b"\x00").decode("ascii")
+    wrapped = base64.encodebytes(payload + b"\x00").decode("ascii").replace("\n", "\r\n")
+
+    def compact(outer: str, inner: str) -> str:
+        def start(data: str, suffix: str) -> str:
+            return (f'<w:r><w:fldChar w:fldCharType="begin"><w:fldData>{data}</w:fldData></w:fldChar></w:r>'
+                    f'<w:r><w:instrText> ADDIN EN.CITE{suffix} </w:instrText></w:r>')
+        return document.replace(first.group(), start(outer, "") + start(inner, ".DATA") +
+                                '<w:r><w:fldChar w:fldCharType="end"/></w:r>', 1)
+
+    def fixture(name: str, xml: str, settings: bytes = parts["word/settings.xml"]) -> Path:
+        path = temp / (name + ".docx")
+        with zipfile.ZipFile(path, "w") as archive:
+            for part, content in {**parts, "word/document.xml": xml.encode("utf-8"),
+                                  "word/settings.xml": settings}.items():
+                archive.writestr(part, content)
+        return path
+
+    broken = fixture("unwrapped", compact(encoded, base64.b64encode(payload).decode("ascii")))
+    before = broken.read_bytes()
+    result = run(cli + ["verify", str(broken), "--manuscript"])
+    require(result.returncode == 2 and json.loads(result.stdout)["noncanonical_fields"] == [1], result.stdout)
+    output = temp / "normalized.docx"
+    repaired = run(cli + ["normalize", str(broken), "--output", str(output)])
+    require(repaired.returncode == 0 and broken.read_bytes() == before, repaired.stderr or repaired.stdout)
+    with zipfile.ZipFile(output) as archive:
+        for name, content in parts.items():
+            expected = compact(wrapped, wrapped).encode("utf-8") if name == "word/document.xml" else content
+            require(archive.read(name) == expected, f"unexpected change: {name}")
+    require(run(cli + ["normalize", str(broken), "--output", str(broken)]).returncode != 0
+            and broken.read_bytes() == before, "source overwritten")
+    variant = wrapped.replace("A=\r\n", "B=\r\n")
+    require(variant != wrapped and base64.b64decode(variant) == payload + b"\x00", "bad pad-bit fixture")
+    good = fixture("word", compact(variant.replace("\r\n", "\n"), wrapped))
+    skipped = temp / "unused.docx"
+    result = run(cli + ["normalize", str(good), "--output", str(skipped)])
+    require(result.returncode == 0 and not skipped.exists() and "already_normalized" in result.stdout, result.stdout)
+    zero = base64.b64encode(payload.replace(b"<RecNum>1", b"<RecNum>0")).decode("ascii")
+    for name, xml, reason in [
+        ("zero", compact(zero, zero), "RecNum=0"),
+        ("conflict", compact(encoded, zero), "conflicting EN.CITE"),
+        ("visible", compact(encoded, encoded).replace("<w:t>[1]", "<w:t>!!! INVALID CITATION !!!", 1),
+         "visible INVALID CITATION"),
+        ("stale", compact(encoded, encoded).replace("<w:t>[1]", "<w:t>[9]", 1), "differs from embedded"),
+    ]:
+        result = run(cli + ["normalize", str(fixture(name, xml)), "--output", str(skipped)])
+        require(result.returncode == 2 and reason in result.stdout and not skipped.exists(), name + result.stdout)
+    second = re.sub(r'db-id="[^"]+"', 'db-id="second"', first.group())
+    require(second != first.group(), "missing db-id")
+    for tag in ("RecNum", "rec-number", "key"):
+        second = second.replace(f"&gt;1&lt;/{tag}&gt;", f"&gt;3&lt;/{tag}&gt;")
+    settings = parts["word/settings.xml"].replace(b"&lt;item&gt;1&lt;/item&gt;", b"", 1)
+    mixed = fixture("mixed", document.replace(first.group(), second, 1), settings)
+    strict = run(cli + ["verify", str(mixed)])
+    flexible = run(cli + ["verify", str(mixed), "--manuscript", "--expected-records", "3"])
+    require(strict.returncode == 2 and flexible.returncode == 0 and
+            json.loads(flexible.stdout)["record_numbers"] == [2, 3], strict.stdout + flexible.stdout)
+
+
 def main() -> int:
     skill_root = Path(__file__).resolve().parent.parent
     builder = skill_root / "scripts" / "endnote_portable.py"
@@ -35,6 +121,8 @@ def main() -> int:
     with records_path.open("r", encoding="utf-8") as handle:
         base_records: List[Dict[str, Any]] = json.load(handle)
     checks: List[str] = []
+    check_routes(skill_root)
+    checks.append("local_trigger_phrases")
 
     with tempfile.TemporaryDirectory(prefix="mao-endnote-selftest-") as raw_temp:
         temp = Path(raw_temp)
@@ -71,6 +159,9 @@ def main() -> int:
         checks.append("zip_extract_and_verify")
 
         original_docx = extracted / "EndNote_CWYW_Test.docx"
+        check_manuscript(builder, original_docx, temp)
+        checks.extend(["paired_fldData_normalization_and_preservation", "native_padding_and_newlines",
+                       "refuse_missing_conflicting_or_stale_citations", "strict_vs_manuscript_libraries"])
         for codepoint in (0xFEFF, 0x2060, 0x200B):
             for surface in ("result", "payload"):
                 hidden = chr(codepoint)

@@ -1,6 +1,10 @@
 {
   "recommended_threshold": 0.33,
   "should_trigger": [
+    "Repair broken EndNote citations in my existing manuscript.",
+    "删除占位符后出现 !!! INVALID CITATION !!!，帮我修复。",
+    "用 EndNote 把已有稿件中的 PMID 转成可编辑引文。",
+    "Check paired EN.CITE.DATA fields in this Word manuscript.",
     "给我做一个随机文献的 Word 文件，测试 EndNote 能不能识别并更新引文。",
     "Build a portable DOCX with native EndNote CWYW fields and a traveling library.",
     "Make an EndNote recognition smoke-test package with RIS, ENW, and a few open-access papers.",
@@ -14,7 +18,7 @@
   ],
   "near_neighbor": [
     "诊断一下为什么 Word 里没有 EndNote 选项卡。",
-    "Repair broken EndNote citations in my existing manuscript.",
+    "Find the PMID for this paper without editing the document.",
     "Import this RIS file into EndNote for me.",
     "Format this bibliography in Vancouver style without building a recognition test."
   ]

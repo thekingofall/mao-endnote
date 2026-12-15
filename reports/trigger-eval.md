@@ -1,6 +1,10 @@
 # Trigger evaluation
 
-Evaluated on 2026-08-26 with Yao 2.1.0 using the skill-specific semantic configuration.
+On 2026-12-16 the local phrase check in `python scripts/self_test.py` passed 16/16 cases (8 positive, 4 exclusions and 4 near neighbors). It sums matching concept weights once per concept, with exclusive negatives acting as vetoes, at threshold `0.33`. This is a fixture check, not a live model routing measurement.
+
+## Historical baseline (old cases only)
+
+Evaluated on 2026-08-26 with Yao 2.1.0 using the previous skill-specific semantic configuration.
 
 ```bash
 python3 scripts/trigger_eval.py \

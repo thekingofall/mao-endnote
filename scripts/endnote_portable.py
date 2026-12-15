@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build and verify portable EndNote Cite While You Write test packages."""
+"""Build CWYW test packages, audit manuscripts and normalize compact EndNote fields."""
 
 from __future__ import annotations
 
@@ -11,9 +11,11 @@ import ipaddress
 import json
 import re
 import secrets
+import shutil
 import socket
 import string
 import sys
+import tempfile
 import time
 import urllib.request
 import zipfile
@@ -40,7 +42,7 @@ REQUIRED_RECORD_FIELDS = (
     "id", "type", "authors", "year", "title", "journal", "volume",
     "issue", "pages", "doi", "url", "pdf_url", "pdf_filename", "context_zh",
 )
-VERSION = "1.2.0"
+VERSION = "1.3.0"
 MAX_DOCX_MEMBERS = 1000
 MAX_DOCX_UNCOMPRESSED_BYTES = 100 * 1024 * 1024
 WINDOWS_RESERVED_NAMES = {
@@ -502,6 +504,8 @@ def _complex_fields(document: ET.Element) -> Tuple[List[Dict[str, Any]], List[st
                 stack.append({
                     "code_parts": [],
                     "field_data": "" if data is None else "".join(data.itertext()),
+                    "data_node": data,
+                    "children": [],
                     "has_separate": False,
                     "has_end": False,
                     "result_parts": [],
@@ -521,6 +525,8 @@ def _complex_fields(document: ET.Element) -> Tuple[List[Dict[str, Any]], List[st
                     field["has_end"] = True
                     field["code"] = "".join(field.pop("code_parts"))
                     field["result_text"] = "".join(field.pop("result_parts"))
+                    if stack:
+                        stack[-1]["children"].append(field)
                     fields.append(field)
         elif node.tag == qname("instrText") and stack:
             stack[-1]["code_parts"].append(node.text or "")
@@ -559,29 +565,73 @@ def _citation_payload(field: Dict[str, Any]) -> str:
     return base64.b64decode(encoded, validate=True).decode("utf-8-sig").rstrip("\x00")
 
 
+def encode_field_data(payload: bytes) -> str:
+    """Encode the original UTF-8 XML without reserializing its record contents."""
+    payload = payload.rstrip(b"\x00")
+    payload.decode("utf-8-sig")
+    if ET.fromstring(payload).tag != "EndNote":
+        raise ValueError("not an EndNote payload")
+    data = payload + b"\x00" * (len(payload) % 2)
+    return base64.encodebytes(data).decode("ascii").replace("\n", "\r\n")
+
+
+def _compact_pair(field: Dict[str, Any]) -> List[Dict[str, Any]]:
+    children = [child for child in field["children"]
+                if re.fullmatch(r"ADDIN\s+EN\.CITE\.DATA", child["code"].strip())]
+    if not re.fullmatch(r"ADDIN\s+EN\.CITE", field["code"].strip()):
+        if children or field["data_node"] is not None:
+            raise ValueError("ambiguous inline and compact citation data")
+        return []
+    if len(children) != 1 or not children[0]["field_data"] or not field["field_data"]:
+        raise ValueError("compact citation requires a paired EN.CITE.DATA payload")
+    pair = [field, children[0]]
+    decoded = [base64.b64decode("".join(item["field_data"].split()), validate=True) for item in pair]
+    if decoded[0].rstrip(b"\x00") != decoded[1].rstrip(b"\x00"):
+        raise ValueError("conflicting EN.CITE and EN.CITE.DATA payloads; use an intact donor")
+    return pair
+
+
+def _valid_field_encoding(text: str) -> bool:
+    lines = (text[:-1] if text.endswith("\n") else text).split("\n")
+    if not lines or not 1 <= len(lines[-1]) <= 76 or any(len(line) != 76 for line in lines[:-1]):
+        return False
+    if any(character.isspace() and character != "\n" for character in text):
+        return False
+    data = base64.b64decode("".join(lines), validate=True)
+    return len(data) % 2 == 0 and not data.endswith(b"\x00\x00")
+
+
+def _package_limits(archive: zipfile.ZipFile) -> List[str]:
+    members = archive.infolist()
+    errors = []
+    if len(members) > MAX_DOCX_MEMBERS:
+        errors.append(f"DOCX contains too many ZIP members: {len(members)}")
+    if len(set(archive.namelist())) != len(members):
+        errors.append("duplicate DOCX member names")
+    if sum(member.file_size for member in members) > MAX_DOCX_UNCOMPRESSED_BYTES:
+        errors.append(f"DOCX uncompressed size exceeds {MAX_DOCX_UNCOMPRESSED_BYTES} bytes")
+    for member in members:
+        if (member.file_size > 1024 * 1024 and member.compress_size > 0
+                and member.file_size / member.compress_size > 500):
+            errors.append(f"suspicious ZIP compression ratio: {member.filename}")
+            break
+    return errors
+
+
 def verify_docx(
     path: Path,
     expected_cites: Optional[int] = None,
     expected_records: Optional[int] = None,
     expected_cite_nodes: Optional[int] = None,
     expected_bibliography_entries: Optional[int] = None,
+    manuscript: bool = False,
 ) -> Dict[str, Any]:
     errors: List[str] = []
     required = {"[Content_Types].xml", "_rels/.rels", "word/document.xml",
                 "word/_rels/document.xml.rels", "word/styles.xml", "word/settings.xml"}
     try:
         with zipfile.ZipFile(path) as archive:
-            members = archive.infolist()
-            if len(members) > MAX_DOCX_MEMBERS:
-                errors.append(f"DOCX contains too many ZIP members: {len(members)}")
-            uncompressed_size = sum(member.file_size for member in members)
-            if uncompressed_size > MAX_DOCX_UNCOMPRESSED_BYTES:
-                errors.append(f"DOCX uncompressed size exceeds {MAX_DOCX_UNCOMPRESSED_BYTES} bytes")
-            for member in members:
-                if (member.file_size > 1024 * 1024 and member.compress_size > 0
-                        and member.file_size / member.compress_size > 500):
-                    errors.append(f"suspicious ZIP compression ratio: {member.filename}")
-                    break
+            errors.extend(_package_limits(archive))
             if errors:
                 return {"status": "offline_structure_fail", "errors": errors}
             bad_member = archive.testzip()
@@ -605,6 +655,11 @@ def verify_docx(
                         if re.fullmatch(r"ADDIN\s+EN\.CITE\.DATA\s*", str(field["code"]).strip())]
     reflist_fields = [field for field in fields
                       if re.fullmatch(r"ADDIN\s+EN\.REFLIST\s*", str(field["code"]).strip())]
+    for field in fields:
+        code = field["code"].strip()
+        if (re.match(r"ADDIN\s+EN\.CITE\b", code) and not _is_primary_cite(code)
+                and not re.fullmatch(r"ADDIN\s+EN\.CITE\.DATA", code)):
+            errors.append("malformed or unsupported EN.CITE instruction")
     if expected_cites is not None and len(cite_fields) != expected_cites:
         errors.append(f"expected {expected_cites} primary citations, found {len(cite_fields)}")
     if not cite_fields:
@@ -613,6 +668,11 @@ def verify_docx(
         errors.append(f"expected one ADDIN EN.REFLIST field, found {len(reflist_fields)}")
 
     db_ids = set()
+    identities: Counter = Counter()
+    record_titles = {}
+    wrapped_errors = []
+    invalid_fields = []
+    paired = 0
     recnums: List[int] = []
     for index, field in enumerate(cite_fields, start=1):
         if (field["preceding_character"] == "。" and
@@ -622,17 +682,31 @@ def verify_docx(
             errors.append(f"citation field {index} is missing a separator or end marker")
             continue
         try:
+            pair = _compact_pair(field)
+            if pair:
+                paired += 1
+                if not all(_valid_field_encoding(item["field_data"]) for item in pair):
+                    wrapped_errors.append(index)
             endnote = ET.fromstring(_citation_payload(field))
             cites = endnote.findall("./Cite")
             if not cites:
                 raise ValueError("embedded EndNote XML has no Cite nodes")
+            if any(cite.findtext("RecNum", "").strip() == "0" or
+                   "!!! INVALID CITATION !!!" in "".join(cite.itertext()).upper() for cite in cites):
+                invalid_fields.append(index)
+                raise ValueError("INVALID CITATION or RecNum=0; recover from an intact document or library")
             displays = [str(field["result_text"])] + [
                 "".join(node.itertext()) for node in endnote.findall("./Cite/DisplayText")
             ]
+            if not displays[0].strip():
+                raise ValueError("empty citation result")
             for text in displays:
                 plain = text.translate(str.maketrans("", "", "\ufeff\u2060\u200b"))
                 if plain != text and re.fullmatch(r"\[\d+(?:\s*[-–—,，]\s*\d+)*\]", plain.strip()):
                     raise ValueError("numeric citation display contains hidden spacing characters (U+FEFF/U+2060/U+200B)")
+            if re.fullmatch(r"\[\d+(?:\s*[-–—,，]\s*\d+)*\]", displays[0].strip()):
+                if len(displays) != 2 or displays[0].strip() != displays[1].strip():
+                    raise ValueError("numeric field result differs from embedded DisplayText")
             for cite in cites:
                 recnum = int(cite.findtext("./RecNum", "0"))
                 record_recnum = int(cite.findtext("./record/rec-number", "0"))
@@ -640,33 +714,45 @@ def verify_docx(
                 if key is None:
                     raise ValueError("missing foreign key")
                 key_recnum = int(key.text or "0")
-                if len({recnum, record_recnum, key_recnum}) != 1:
+                if recnum <= 0 or len({recnum, record_recnum, key_recnum}) != 1:
                     raise ValueError(
                         f"record-number mismatch: RecNum={recnum}, record={record_recnum}, key={key_recnum}"
                     )
                 db_id = key.attrib.get("db-id", "")
                 if not db_id:
                     raise ValueError(f"record {recnum} has an empty db-id")
+                title = cite.find("./record/titles/title")
+                if title is None or not "".join(title.itertext()).strip():
+                    raise ValueError(f"record {recnum} has no embedded title")
+                title_text = " ".join("".join(title.itertext()).casefold().split())
+                if record_titles.setdefault((db_id, recnum), title_text) != title_text:
+                    raise ValueError(f"record {recnum} has conflicting titles within one library")
                 display = cite.find("./DisplayText/style")
                 if display is not None and not (display.text or "").strip():
                     raise ValueError(f"record {recnum} has an empty DisplayText/style")
                 db_ids.add(db_id)
                 recnums.append(recnum)
+                identities[(db_id, recnum)] += 1
         except Exception as exc:
             errors.append(f"citation field {index} has invalid EndNote data: {type(exc).__name__}: {exc}")
 
     unique_recnums = sorted(set(recnums))
-    if expected_records is not None:
+    if paired != len(cite_data_fields):
+        errors.append("orphaned or malformed EN.CITE.DATA field")
+    if manuscript:
+        if expected_records is not None and len(identities) != expected_records:
+            errors.append(f"expected {expected_records} distinct library records, found {len(identities)}")
+    elif expected_records is not None:
         expected_set = list(range(1, expected_records + 1))
         if unique_recnums != expected_set:
             missing_records = sorted(set(expected_set) - set(unique_recnums))
             extra_records = sorted(set(unique_recnums) - set(expected_set))
             errors.append(f"record coverage mismatch; missing={missing_records}, extra={extra_records}")
-    elif unique_recnums and unique_recnums != list(range(1, max(unique_recnums) + 1)):
+    elif unique_recnums and (unique_recnums[0] != 1 or unique_recnums[-1] != len(unique_recnums)):
         errors.append(f"citation record numbers are not contiguous: {unique_recnums}")
     if expected_cite_nodes is not None and len(recnums) != expected_cite_nodes:
         errors.append(f"expected {expected_cite_nodes} Cite nodes, found {len(recnums)}")
-    if len(db_ids) != 1:
+    if not manuscript and len(db_ids) != 1:
         errors.append(f"citations use {len(db_ids)} db-id values")
 
     style_ids = set()
@@ -693,6 +779,8 @@ def verify_docx(
             f"expected {expected_bibliography_entries} bibliography entries, "
             f"found {len(bibliography_paragraphs)}"
         )
+    if manuscript and not bibliography_paragraphs:
+        errors.append("no non-empty bibliography entries found")
 
     docvars = {node.attrib.get(qname("name"), ""): node.attrib.get(qname("val"), "")
                for node in settings.findall(f".//{qname('docVar')}")}
@@ -703,16 +791,17 @@ def verify_docx(
     if "EN.Libraries" in docvars:
         try:
             libraries = ET.fromstring(docvars["EN.Libraries"])
-            item = libraries.find("./item")
-            if item is not None:
+            items = libraries.findall("./item")
+            if items:
                 library_state = "linked"
-                library_db = item.attrib.get("db-id", "")
-                library_ids = sorted({int(node.text or "0")
-                                      for node in item.findall("./record-ids/item")})
-                if db_ids and library_db not in db_ids:
-                    errors.append("EN.Libraries db-id does not match citation fields")
-                if library_ids != unique_recnums:
-                    errors.append("EN.Libraries record ids do not match cited-record coverage")
+                for item in items:
+                    library_db = item.attrib.get("db-id", "")
+                    library_ids = {int(node.text or "0") for node in item.findall("./record-ids/item")}
+                    cited = {num for database, num in identities if database == library_db}
+                    if library_db not in db_ids:
+                        errors.append("EN.Libraries db-id does not match citation fields")
+                    if library_ids != (cited if manuscript else set(unique_recnums)):
+                        errors.append("EN.Libraries record ids do not match cited-record coverage")
             elif libraries.tag == "Libraries" and not list(libraries):
                 library_state = "traveling-library"
             else:
@@ -721,14 +810,27 @@ def verify_docx(
             errors.append(f"invalid EN.Libraries XML: {type(exc).__name__}: {exc}")
 
     visible_text = "".join(node.text or "" for node in document.findall(f".//{qname('t')}"))
+    invalid_visible = visible_text.upper().count("!!! INVALID CITATION !!!")
+    if invalid_visible:
+        errors.append(f"visible INVALID CITATION placeholders: {invalid_visible}")
     if re.search(r"\{[^{}]+#\d+[^{}]*\}", visible_text):
         errors.append("temporary EndNote citations remain in visible text")
     if "[CWYW-PENDING-" in visible_text:
         errors.append("a CWYW verification probe remains in visible text")
 
     occurrence_histogram = {str(key): value for key, value in sorted(Counter(recnums).items())}
+    if manuscript:
+        occurrence_histogram = {f"{database}:{num}": count for (database, num), count in sorted(identities.items())}
+    can_normalize = bool(wrapped_errors) and not errors
+    errors.extend(f"citation field {index}: noncanonical fldData wrapping or padding" for index in wrapped_errors)
     return {
         "status": "offline_structure_pass" if not errors else "offline_structure_fail",
+        "mode": "manuscript" if manuscript else "test-package",
+        "unique_records": len(identities),
+        "can_normalize": can_normalize,
+        "noncanonical_fields": wrapped_errors,
+        "invalid_citation_fields": invalid_fields,
+        "visible_invalid_citations": invalid_visible,
         "cite_fields": len(cite_fields),
         "cite_data_fields": len(cite_data_fields),
         "cite_nodes": len(recnums),
@@ -824,6 +926,68 @@ def build_command(args: argparse.Namespace) -> int:
     return 0
 
 
+def _normalize_xml(raw: bytes, indices: List[int]) -> bytes:
+    document = ET.fromstring(raw)
+    fields, errors = _complex_fields(document)
+    if errors:
+        raise ValueError("unbalanced fields")
+    citations = [field for field in fields if _is_primary_cite(field["code"])]
+    replacements = {}
+    for index in indices:
+        for item in _compact_pair(citations[index - 1]):
+            payload = base64.b64decode("".join(item["field_data"].split()), validate=True)
+            replacements[item["data_node"]] = encode_field_data(payload).encode("ascii")
+    nodes = list(document.iter(qname("fldData")))
+    matches = list(re.finditer(rb"<w:fldData\b[^>]*>([^<]*)</w:fldData>", raw))
+    if len(nodes) != len(matches) or len(replacements) != 2 * len(indices):
+        raise ValueError("unsupported fldData layout; no output written")
+    chunks = []
+    offset = 0
+    for node, match in zip(nodes, matches):
+        if node in replacements:
+            if match.group(1).replace(b"\r\n", b"\n") != node.text.encode("utf-8"):
+                raise ValueError("ambiguous fldData content; no output written")
+            chunks.extend((raw[offset:match.start(1)], replacements[node]))
+            offset = match.end(1)
+    chunks.append(raw[offset:])
+    return b"".join(chunks)
+
+
+def normalize_command(args: argparse.Namespace) -> int:
+    source = Path(args.docx).expanduser()
+    output = Path(args.output).expanduser()
+    if output.exists() or output.suffix.lower() != ".docx":
+        raise ValueError("choose a new .docx output path; never overwrite the source")
+    before = verify_docx(source, manuscript=True)
+    if not before.get("can_normalize"):
+        if not before["errors"]:
+            print(json.dumps({"status": "already_normalized", "written": False}))
+            return 0
+        print(json.dumps({"status": "normalization_refused", "errors": before["errors"]}, ensure_ascii=False))
+        return 2
+    indices = before["noncanonical_fields"]
+    with tempfile.TemporaryDirectory(prefix="mao-endnote-") as work:
+        candidate = Path(work) / "candidate.docx"
+        with zipfile.ZipFile(source) as original, zipfile.ZipFile(candidate, "w") as target:
+            if _package_limits(original) or any(name.startswith("_xmlsignatures/") for name in original.namelist()):
+                raise ValueError("unsupported or digitally signed package")
+            target.comment = original.comment
+            for member in original.infolist():
+                data = original.read(member)
+                if member.filename == "word/document.xml":
+                    data = _normalize_xml(data, indices)
+                target.writestr(member, data)
+        after = verify_docx(candidate, manuscript=True)
+        if after["errors"] or any(before[key] != after[key] for key in (
+                "cite_fields", "cite_data_fields", "record_occurrence_histogram", "bibliography_entries")):
+            raise ValueError("normalized document failed revalidation; no output written")
+        with candidate.open("rb") as checked, output.open("xb") as destination:
+            shutil.copyfileobj(checked, destination)
+    print(json.dumps({"status": after["status"], "normalized_fields": len(indices),
+                      "written": True, "output": str(output)}, ensure_ascii=False))
+    return 0
+
+
 def verify_command(args: argparse.Namespace) -> int:
     report = verify_docx(
         Path(args.docx).expanduser().resolve(),
@@ -831,6 +995,7 @@ def verify_command(args: argparse.Namespace) -> int:
         expected_records=args.expected_records,
         expected_cite_nodes=args.expected_cite_nodes,
         expected_bibliography_entries=args.expected_bibliography_entries,
+        manuscript=args.manuscript,
     )
     print(json.dumps(report, ensure_ascii=False, indent=2))
     return 0 if report["status"] == "offline_structure_pass" else 2
@@ -851,11 +1016,16 @@ def make_parser() -> argparse.ArgumentParser:
     verify = commands.add_parser("verify", help="verify native EndNote fields in a DOCX")
     verify.add_argument("docx", help="DOCX file to inspect")
     verify.add_argument("--expected-cites", type=int, help="required primary ADDIN EN.CITE field count")
-    verify.add_argument("--expected-records", type=int, help="required unique record coverage 1..N")
+    verify.add_argument("--manuscript", action="store_true", help="allow sparse record IDs and multiple libraries")
+    verify.add_argument("--expected-records", type=int, help="record coverage 1..N, or distinct (db-id, RecNum) count in manuscript mode")
     verify.add_argument("--expected-cite-nodes", type=int, help="required total embedded Cite-node count")
     verify.add_argument("--expected-bibliography-entries", type=int,
                         help="required non-empty bibliography paragraph count")
     verify.set_defaults(func=verify_command)
+    normalize = commands.add_parser("normalize", help="rewrap intact paired EndNote payloads in a new DOCX")
+    normalize.add_argument("docx", help="original DOCX")
+    normalize.add_argument("--output", required=True, help="new DOCX path; never overwritten")
+    normalize.set_defaults(func=normalize_command)
     return result
 
 

@@ -2,7 +2,7 @@
 
 Skill: `mao-endnote`
 
-Boundary evidence added after generation: the target-specific trigger gate passed 12/12 positive, exclusion, and near-neighbor cases with zero false positives and zero false negatives. The root skill states the recurring job, expected package, runtime proof boundary, and major adjacent exclusions; implementation details remain deferred.
+For the current local routing check and the historical baseline, see [trigger-eval.md](trigger-eval.md).
 
 - Stability score: `72/100`
 - Stability band: `needs-boundary-tuning`
@@ -10,7 +10,7 @@ Boundary evidence added after generation: the target-specific trigger gate passe
 
 ## System Boundary Map
 
-- Owned job: Build and validate portable EndNote Cite While You Write recognition-test packages containing native Word citation fields, Traveling Library metadata, ENW/RIS records, optional open-access PDFs, and optional Windows round-trip proof. Use when a user asks for a DOCX or test package that EndNote should recognize, or asks to prove that CWYW responds. Out of scope: editing ENS styles, repairing an existing manuscript, literature reviews, and library import alone.
+- Owned job: Work with editable EndNote Cite While You Write (CWYW) fields in Word DOCX manuscripts. Use for inserting verified PMID citations, checking Traveling Library records, diagnosing INVALID CITATION after deletion or refresh, repairing paired EN.CITE.DATA fields, or building and testing portable EndNote recognition packages. 用于 EndNote 插入文献、修复引文域、删除后引用失效和识别测试。Exclude ENS editing, plugin installation, generic formatting, literature reviews and library import alone.
 - Output boundary: a reusable skill output
 - Maturity assumption: `production`
 - Input boundary:

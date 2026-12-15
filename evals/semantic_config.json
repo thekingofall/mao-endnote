@@ -3,9 +3,14 @@
     "recognition_test",
     "native_word_fields",
     "runtime_proof",
-    "portable_artifacts"
+    "portable_artifacts",
+    "manuscript_cwyw"
   ],
   "positive_concepts": {
+    "manuscript_cwyw": {
+      "weight": 0.45,
+      "phrases": ["invalid citation", "en.cite.data", "修复引文域", "pmid 转成可编辑引文"]
+    },
     "recognition_test": {
       "weight": 0.45,
       "phrases": [
@@ -64,11 +69,6 @@
       "weight": 0.8,
       "exclusive": true,
       "phrases": [".ens", "output style", "输出格式"]
-    },
-    "existing_manuscript": {
-      "weight": 0.7,
-      "exclusive": true,
-      "phrases": ["existing thesis", "existing manuscript", "现有论文", "已有稿件", "repair broken"]
     },
     "literature_review": {
       "weight": 0.8,
